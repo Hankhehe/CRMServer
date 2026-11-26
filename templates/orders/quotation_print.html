@@ -263,7 +263,7 @@
         <div><strong>報價單號：</strong><span style="font-family: monospace; font-weight: 700;">{{ quote.order_no }}-v{{ display_version_no }}</span></div>
         <div><strong>專案主旨：</strong>{{ quote.title }}</div>
         <div><strong>報價日期：</strong>{{ quote.quote_date|default:"-" }}</div>
-        <div><strong>有效期限：</strong>{{ quote.valid_until|default:"報價日起 7 日" }}</div>
+        <div><strong>有效期限：</strong>{{ quote.valid_until|default:"報價日起 30 日" }}</div>
         <div><strong>經辦業務：</strong>{{ quote.salesperson_name|default:"-" }}</div>
       </div>
     </div>

@@ -190,6 +190,12 @@
       white-space: nowrap;
       transition: opacity var(--transition-speed) ease;
     }
+    .nav-text-flex {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex: 1;
+    }
     .nav-link:hover, .nav-link.active {
       background: var(--primary-light);
       color: var(--primary);
@@ -574,7 +580,7 @@
       <div class="nav-section-title">CRM 客戶與訂單流程</div>
       <a class="nav-link {% if 'order' in request.resolver_match.url_name and 'quotation-setting' not in request.resolver_match.url_name %}active{% endif %}" href="{% url 'order-list' %}" data-tooltip="訂單與報價管理">
         <i class="fa-solid fa-file-invoice-dollar"></i>
-        <span class="nav-text" style="display: flex; align-items: center; justify-content: space-between; flex: 1;">
+        <span class="nav-text nav-text-flex">
           <span>訂單與報價管理</span>
           {% if nav_actionable_orders_count > 0 %}
             <span style="background: #ef4444; color: #fff; font-size: 0.7rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; margin-left: 6px;" title="有 {{ nav_actionable_orders_count }} 筆訂單待您處理">{{ nav_actionable_orders_count }}</span>
@@ -593,7 +599,7 @@
       {% endif %}
       <a class="nav-link {% if 'contract' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'contract-list' %}" data-tooltip="維護合約預警">
         <i class="fa-solid fa-file-contract"></i>
-        <span class="nav-text" style="display: flex; align-items: center; justify-content: space-between; flex: 1;">
+        <span class="nav-text nav-text-flex">
           <span>維護合約預警</span>
           {% if nav_pending_contracts_count > 0 %}
             <span style="background: #ef4444; color: #fff; font-size: 0.7rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; margin-left: 6px;" title="有 {{ nav_pending_contracts_count }} 筆維護合約待覆核">{{ nav_pending_contracts_count }}</span>
@@ -605,7 +611,7 @@
       <div class="nav-section-title">軟體產品與授權</div>
       <a class="nav-link {% if 'license' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'license-list' %}" data-tooltip="客戶授權清單">
         <i class="fa-solid fa-certificate"></i>
-        <span class="nav-text" style="display: flex; align-items: center; justify-content: space-between; flex: 1;">
+        <span class="nav-text nav-text-flex">
           <span>客戶授權清單</span>
           {% if nav_pending_licenses_count > 0 %}
             <span style="background: #ef4444; color: #fff; font-size: 0.7rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; margin-left: 6px;" title="有 {{ nav_pending_licenses_count }} 筆授權書待覆核">{{ nav_pending_licenses_count }}</span>
@@ -626,7 +632,7 @@
       </a>
       <a class="nav-link {% if 'hardware-list' in request.resolver_match.url_name or 'hardware-detail' in request.resolver_match.url_name or 'hardware-create' in request.resolver_match.url_name or 'probe-list' in request.resolver_match.url_name or 'probe-detail' in request.resolver_match.url_name or 'probe-create' in request.resolver_match.url_name %}active{% endif %}" href="{% url 'hardware-list' %}" data-tooltip="設備庫存">
         <i class="fa-solid fa-boxes-stacked"></i>
-        <span class="nav-text" style="display: flex; align-items: center; justify-content: space-between; flex: 1;">
+        <span class="nav-text nav-text-flex">
           <span>設備庫存</span>
           {% if nav_pending_hardware_count > 0 %}
             <span style="background: #ef4444; color: #fff; font-size: 0.7rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; margin-left: 6px;" title="有 {{ nav_pending_hardware_count }} 台設備出庫待覆核">{{ nav_pending_hardware_count }}</span>

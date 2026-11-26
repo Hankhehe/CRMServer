@@ -723,7 +723,7 @@ def order_create(request):
     initial_data = {
         "salesperson": request.user.pk,
         "quote_date": today_tw,
-        "valid_until": today_tw + datetime.timedelta(days=7),
+        "valid_until": today_tw + datetime.timedelta(days=30),
         "terms_note": sys_settings.quotation_default_terms,
     }
     if customer_param.isdigit():
@@ -882,7 +882,15 @@ def order_update(request, pk):
         else:
             submitted_items = _serialize_parsed_items_for_form(parsed_items)
     else:
-        form = OrderForm(instance=order, user=request.user)
+        today_tw = timezone.now().astimezone(TAIPEI_TZ).date()
+        form = OrderForm(
+            instance=order,
+            initial={
+                "quote_date": today_tw,
+                "valid_until": today_tw + datetime.timedelta(days=30),
+            },
+            user=request.user,
+        )
         existing_items = list(
             order.items.prefetch_related("warranty_existing_licenses", "warranty_existing_devices").all()
         )

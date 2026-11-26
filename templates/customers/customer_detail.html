@@ -947,9 +947,9 @@
                         <button type="button" 
                                 class="btn btn-outline btn-sm" 
                                 style="color: #ea580c; border-color: #fdba74;"
-                                title="辦理退貨/歸還入庫"
+                                title="{% if p.status == 'loaned' %}辦理歸還入庫{% else %}辦理退貨入庫{% endif %}"
                                 onclick="openReturnDeviceModal('{{ p.pk }}', '{{ p.code }}', '{{ p.model.name|escapejs }}', '{{ p.get_status_display|escapejs }}')">
-                          <i class="fa-solid fa-arrow-rotate-left"></i> 退貨
+                          <i class="fa-solid fa-arrow-rotate-left"></i> {% if p.status == 'loaned' %}歸還{% else %}退貨{% endif %}
                         </button>
                       {% endif %}
                     {% endif %}

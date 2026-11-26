@@ -387,7 +387,7 @@ class OrderWorkflowTestCase(TestCase):
         form = resp.context["form"]
         self.assertTrue(generate_order_no().startswith(f"SO-{today_tw.strftime('%Y%m%d')}-"))
         self.assertEqual(form.initial["quote_date"], today_tw)
-        self.assertEqual(form.initial["valid_until"], today_tw + datetime.timedelta(days=7))
+        self.assertEqual(form.initial["valid_until"], today_tw + datetime.timedelta(days=30))
 
     def test_name_and_unit_locked_except_service(self):
         self.client.force_login(self.sales_user)
@@ -863,3 +863,54 @@ class OrderWorkflowTestCase(TestCase):
         # 驗證 Excel 匯出正常回傳 200
         export_resp = self.client.get(reverse("order-export"))
         self.assertEqual(export_resp.status_code, 200)
+
+    def test_order_date_defaults_and_ui_fixes(self):
+        from zoneinfo import ZoneInfo
+        from django.utils import timezone
+        from apps.hardware.models import HardwareDevice
+
+        today_tw = timezone.now().astimezone(ZoneInfo("Asia/Taipei")).date()
+        expected_quote = today_tw.strftime("%Y-%m-%d")
+        expected_valid = (today_tw + datetime.timedelta(days=30)).strftime("%Y-%m-%d")
+
+        # 1. 新增訂單頁面：報價日期帶入今天、有效期限帶入今天 +30 天 (ISO YYYY-MM-DD)
+        self.client.force_login(self.sales_user)
+        create_resp = self.client.get(reverse("order-create"))
+        self.assertEqual(create_resp.status_code, 200)
+        self.assertContains(create_resp, f'name="quote_date" value="{expected_quote}"')
+        self.assertContains(create_resp, f'name="valid_until" value="{expected_valid}"')
+
+        # 驗證側邊欄 .nav-text 不再有行內 style="display: flex" 蓋掉收合隱藏樣式
+        self.assertNotContains(create_resp, 'class="nav-text" style="display: flex')
+
+        # 2. 修改既有訂單頁面：即使原訂單是舊日期，開啟修改時一律帶入今天與 +7 天
+        order = self._create_order_via_post(include_hardware=False)
+        order.quote_date = today_tw - datetime.timedelta(days=30)
+        order.valid_until = today_tw - datetime.timedelta(days=20)
+        order.save(update_fields=["quote_date", "valid_until"])
+
+        edit_resp = self.client.get(reverse("order-update", kwargs={"pk": order.pk}))
+        self.assertEqual(edit_resp.status_code, 200)
+        self.assertContains(edit_resp, f'name="quote_date" value="{expected_quote}"')
+        self.assertContains(edit_resp, f'name="valid_until" value="{expected_valid}"')
+
+        # 3. 客戶詳情頁硬體設備列表：借測中顯示「歸還」、已出貨顯示「退貨」
+        HardwareDevice.objects.create(
+            code="LOAN-TEST-001",
+            model=self.hw_model,
+            status=HardwareDevice.STATUS_LOANED,
+            customer=self.customer,
+        )
+        HardwareDevice.objects.create(
+            code="SHIP-TEST-001",
+            model=self.hw_model,
+            status=HardwareDevice.STATUS_SHIPPED,
+            customer=self.customer,
+        )
+        self.client.force_login(self.engineer_user)
+        cust_resp = self.client.get(reverse("customer-detail", kwargs={"pk": self.customer.pk}))
+        self.assertEqual(cust_resp.status_code, 200)
+        self.assertContains(cust_resp, 'title="辦理歸還入庫"')
+        self.assertContains(cust_resp, '</i> 歸還')
+        self.assertContains(cust_resp, 'title="辦理退貨入庫"')
+        self.assertContains(cust_resp, '</i> 退貨')

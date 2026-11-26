@@ -675,7 +675,7 @@ document.addEventListener('DOMContentLoaded', function() {
   const quoteDateInput = document.getElementById('id_quote_date');
   const validUntilInput = document.getElementById('id_valid_until');
 
-  let validUntilManuallyEdited = IS_EDIT_MODE;
+  let validUntilManuallyEdited = false;
   if (validUntilInput) {
     validUntilInput.addEventListener('change', function() {
       validUntilManuallyEdited = true;
@@ -684,7 +684,7 @@ document.addEventListener('DOMContentLoaded', function() {
   if (quoteDateInput && validUntilInput) {
     quoteDateInput.addEventListener('change', function() {
       if (!validUntilManuallyEdited && this.value) {
-        validUntilInput.value = addDaysToIsoDate(this.value, 7);
+        validUntilInput.value = addDaysToIsoDate(this.value, 30);
       }
     });
   }
