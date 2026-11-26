@@ -121,12 +121,14 @@ def permission_context(request):
                 has_q = True
             if c_ship_ord:
                 q_action |= Q(status=Order.STATUS_PENDING_SHIPMENT)
+                q_action |= Q(status=Order.STATUS_PENDING_ACCEPTANCE)
                 has_q = True
             if c_close_ord:
                 q_action |= Q(status=Order.STATUS_PENDING_PAYMENT, payments__status=OrderPayment.STATUS_PENDING)
                 has_q = True
             if c_edit_ord:
                 q_action |= Q(status=Order.STATUS_REJECTED)
+                q_action |= Q(status=Order.STATUS_PENDING_ACCEPTANCE, salesperson=request.user)
                 q_action |= Q(status=Order.STATUS_PENDING_PAYMENT, salesperson=request.user)
                 has_q = True
             if has_q:

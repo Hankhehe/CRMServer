@@ -526,6 +526,7 @@ def confirm_order_shipment(
     device_allocations: dict[int, list[int]],  # {order_item_id: [device_id, ...]}
     license_keys: Optional[dict[int, str]] = None,  # {customer_license_id: key_str}
     shipment_note: str = "",
+    requires_acceptance: bool = False,
     ip_address: Optional[str] = None,
 ) -> tuple[bool, str]:
     """
@@ -534,7 +535,7 @@ def confirm_order_shipment(
     2. 更新選中硬體設備為 shipped、綁定客戶與 source_order，寫入 OUT 交易紀錄
     3. 若同張訂單有維護保固合約，自動將出貨硬體加入合約涵蓋設備
     4. 若工程師一併填寫軟體授權金鑰，寫入對應 CustomerLicense
-    5. 訂單狀態推進為「待收款 (pending_payment)」
+    5. 依 requires_acceptance 將訂單狀態推進為「待驗收 (pending_acceptance)」或「待收款 (pending_payment)」
     """
     if order.status != Order.STATUS_PENDING_SHIPMENT:
         return False, "此訂單目前非「待出貨 / 待交付」狀態。"
@@ -665,12 +666,15 @@ def confirm_order_shipment(
                     svc.completed_at = today_tw
                 svc.save(update_fields=["status", "completed_at", "updated_at"])
 
-        order.status = Order.STATUS_PENDING_PAYMENT
+        need_acc = bool(requires_acceptance)
+        order.requires_acceptance = need_acc
+        order.status = Order.STATUS_PENDING_ACCEPTANCE if need_acc else Order.STATUS_PENDING_PAYMENT
         order.shipped_by = engineer
         order.shipped_at = now_ts
         order.shipment_note = (shipment_note or "").strip()
         order.save(
             update_fields=[
+                "requires_acceptance",
                 "status",
                 "shipped_by",
                 "shipped_at",
@@ -680,12 +684,22 @@ def confirm_order_shipment(
         )
 
         hw_summary = ", ".join(shipped_codes) if shipped_codes else "純軟體 / 服務交付（無硬體出貨）"
-        detail_msg = (
-            f"訂單編號：{order.order_no}\n"
-            f"交付設備：{hw_summary}\n"
-            f"交付備註：{order.shipment_note or '-'}\n"
-            f"訂單狀態已轉為「待收款」，請業務向客戶請款並於系統回報收款！"
-        )
+        if need_acc:
+            detail_msg = (
+                f"訂單編號：{order.order_no}\n"
+                f"交付設備：{hw_summary}\n"
+                f"交付備註：{order.shipment_note or '-'}\n"
+                f"訂單狀態已轉為「待驗收」，請業務／工程師於客戶完成驗收後至系統確認驗收，再進行請款作業！"
+            )
+            action_label = "確認訂單出貨交付並轉待驗收"
+        else:
+            detail_msg = (
+                f"訂單編號：{order.order_no}\n"
+                f"交付設備：{hw_summary}\n"
+                f"交付備註：{order.shipment_note or '-'}\n"
+                f"訂單狀態已轉為「待收款」，請業務向客戶請款並於系統回報收款！"
+            )
+            action_label = "確認訂單出貨交付並轉待收款"
 
         CustomerActivityLog.objects.create(
             customer=order.customer,
@@ -695,12 +709,25 @@ def confirm_order_shipment(
         )
         log_action(
             user=engineer,
-            action="確認訂單出貨交付並轉待收款",
+            action=action_label,
             target_type="Order",
             target_identifier=order.order_no,
             detail=detail_msg.replace("\n", " | "),
             ip_address=ip_address,
         )
+
+    if need_acc:
+        notify_order_workflow_event(
+            order=order,
+            event_type="shipped_pending_acceptance",
+            actor=engineer,
+            target_roles=["salesperson", "engineer"],
+            event_title="訂單已出貨交付完畢，狀態轉為「待驗收」",
+            event_detail=detail_msg,
+            badge_text="待驗收",
+            header_color="#d97706",
+        )
+        return True, f"訂單「{order.order_no}」已完成出貨交付檢查，狀態已推進為「待驗收」！"
 
     notify_order_workflow_event(
         order=order,
@@ -713,6 +740,87 @@ def confirm_order_shipment(
         header_color="#1d4ed8",
     )
     return True, f"訂單「{order.order_no}」已完成出貨交付檢查，狀態已推進為「待收款」！"
+
+
+def confirm_order_acceptance(
+    order: Order,
+    actor,
+    acceptance_date: Optional[datetime.date] = None,
+    acceptance_note: str = "",
+    ip_address: Optional[str] = None,
+) -> tuple[bool, str]:
+    """
+    業務或工程師確認客戶已完成驗收：
+    1. 彈性佐證檢核：若未上傳「驗收單 / 驗收證明」附件，必須填寫「驗收備註 / 未附驗收單說明」
+    2. 記錄驗收人員、驗收確認時間、實際驗收日期與驗收備註
+    3. 將訂單狀態推進為「待收款 (pending_payment)」，並通知業務與管理部
+    """
+    if order.status != Order.STATUS_PENDING_ACCEPTANCE:
+        return False, "此訂單目前非「待驗收」狀態，無法執行驗收確認。"
+
+    note = (acceptance_note or "").strip()
+    has_doc = order.has_acceptance_doc_attachment
+    if not has_doc and not note:
+        return (
+            False,
+            "請先上傳「驗收單 / 驗收證明」附件作為佐證；若暫無驗收單掃描檔，請填寫「驗收備註 / 未附驗收單說明」後再確認驗收。",
+        )
+
+    now_ts = timezone.now()
+    acc_date = acceptance_date or now_ts.astimezone(TAIPEI_TZ).date()
+
+    with transaction.atomic():
+        order.status = Order.STATUS_PENDING_PAYMENT
+        order.accepted_by = actor
+        order.accepted_at = now_ts
+        order.acceptance_date = acc_date
+        order.acceptance_note = note
+        order.save(
+            update_fields=[
+                "status",
+                "accepted_by",
+                "accepted_at",
+                "acceptance_date",
+                "acceptance_note",
+                "updated_at",
+            ]
+        )
+
+        proof_note = "已附驗收單 / 驗收證明" if has_doc else f"未附驗收單說明：{note}"
+        detail_msg = (
+            f"訂單編號：{order.order_no}\n"
+            f"實際驗收日期：{acc_date}\n"
+            f"佐證狀態：{proof_note}\n"
+            f"驗收備註：{note or '-'}\n"
+            f"訂單狀態已轉為「待收款」，業務可向客戶請款並於系統回報收款！"
+        )
+
+        CustomerActivityLog.objects.create(
+            customer=order.customer,
+            activity_type=CustomerActivityLog.TYPE_QUOTATION,
+            content=f"【訂單完成客戶驗收】{order.order_no}\n{detail_msg}",
+            created_by=actor,
+        )
+        log_action(
+            user=actor,
+            action="確認訂單客戶驗收通過並轉待收款",
+            target_type="Order",
+            target_identifier=order.order_no,
+            detail=detail_msg.replace("\n", " | "),
+            ip_address=ip_address,
+        )
+
+    notify_order_workflow_event(
+        order=order,
+        event_type="accepted",
+        actor=actor,
+        target_roles=["salesperson", "finance"],
+        event_title="訂單已完成客戶驗收，狀態轉為「待收款」",
+        event_detail=detail_msg,
+        badge_text="待收款",
+        header_color="#1d4ed8",
+    )
+    return True, f"訂單「{order.order_no}」已完成客戶驗收（驗收日期：{acc_date}），狀態已推進為「待收款」！"
 
 
 def report_order_payment(

@@ -26,6 +26,7 @@ class Order(models.Model):
     STATUS_PENDING_APPROVAL = "pending_approval"
     STATUS_REJECTED = "rejected"
     STATUS_PENDING_SHIPMENT = "pending_shipment"
+    STATUS_PENDING_ACCEPTANCE = "pending_acceptance"
     STATUS_PENDING_PAYMENT = "pending_payment"
     STATUS_CLOSED = "closed"
     STATUS_CANCELLED = "cancelled"
@@ -35,6 +36,7 @@ class Order(models.Model):
         (STATUS_PENDING_APPROVAL, "待主管審核"),
         (STATUS_REJECTED, "審核退回 (待修正)"),
         (STATUS_PENDING_SHIPMENT, "待出貨 / 待交付"),
+        (STATUS_PENDING_ACCEPTANCE, "待驗收"),
         (STATUS_PENDING_PAYMENT, "待收款"),
         (STATUS_CLOSED, "已結案"),
         (STATUS_CANCELLED, "已作廢"),
@@ -150,6 +152,23 @@ class Order(models.Model):
     shipped_at = models.DateTimeField(null=True, blank=True, verbose_name="出貨交付完成時間")
     shipment_note = models.TextField(blank=True, default="", verbose_name="工程師出貨/交付備註")
 
+    requires_acceptance = models.BooleanField(
+        default=False,
+        verbose_name="是否需客戶驗收",
+        help_text="工程師出貨時若選擇需客戶驗收，訂單將先進入「待驗收」階段，驗收通過後方可請款",
+    )
+    accepted_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="accepted_orders",
+        verbose_name="驗收確認人員",
+    )
+    accepted_at = models.DateTimeField(null=True, blank=True, verbose_name="驗收確認時間")
+    acceptance_date = models.DateField(null=True, blank=True, verbose_name="實際驗收日期")
+    acceptance_note = models.TextField(blank=True, default="", verbose_name="驗收備註 / 未附驗收單說明")
+
     closed_by = models.ForeignKey(
         User,
         on_delete=models.SET_NULL,
@@ -202,6 +221,7 @@ class Order(models.Model):
             self.STATUS_PENDING_APPROVAL: "badge-loaned",
             self.STATUS_REJECTED: "badge-scrapped",
             self.STATUS_PENDING_SHIPMENT: "badge-repair",
+            self.STATUS_PENDING_ACCEPTANCE: "badge-loaned",
             self.STATUS_PENDING_PAYMENT: "badge-shipped",
             self.STATUS_CLOSED: "badge-available",
             self.STATUS_CANCELLED: "badge-secondary",
@@ -211,6 +231,10 @@ class Order(models.Model):
     @property
     def has_signed_quote_attachment(self) -> bool:
         return self.attachments.filter(attachment_type=OrderAttachment.TYPE_SIGNED_QUOTE).exists()
+
+    @property
+    def has_acceptance_doc_attachment(self) -> bool:
+        return self.attachments.filter(attachment_type=OrderAttachment.TYPE_ACCEPTANCE_DOC).exists()
 
     @property
     def confirmed_paid_amount(self) -> Decimal:
@@ -468,6 +492,7 @@ class OrderAttachment(models.Model):
     TYPE_PO_CONTRACT = "po_contract"
     TYPE_PAYMENT_PROOF = "payment_proof"
     TYPE_DELIVERY_DOC = "delivery_doc"
+    TYPE_ACCEPTANCE_DOC = "acceptance_doc"
     TYPE_OTHER = "other"
 
     ATTACHMENT_TYPE_CHOICES = [
@@ -475,6 +500,7 @@ class OrderAttachment(models.Model):
         (TYPE_PO_CONTRACT, "客戶採購單 (PO) / 合約書"),
         (TYPE_PAYMENT_PROOF, "匯款水單 / 收款憑證"),
         (TYPE_DELIVERY_DOC, "出貨單 / 簽收單"),
+        (TYPE_ACCEPTANCE_DOC, "驗收單 / 驗收證明"),
         (TYPE_OTHER, "其他佐證附件"),
     ]
 

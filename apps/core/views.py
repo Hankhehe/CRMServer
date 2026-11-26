@@ -197,6 +197,7 @@ def dashboard(request):
         status__in=[
             Order.STATUS_PENDING_APPROVAL,
             Order.STATUS_PENDING_SHIPMENT,
+            Order.STATUS_PENDING_ACCEPTANCE,
             Order.STATUS_PENDING_PAYMENT,
         ]
     ).order_by("-updated_at")[:8]

@@ -10,7 +10,7 @@
       <i class="fa-solid fa-file-invoice-dollar" style="color: var(--primary);"></i> 訂單與報價收款管理
     </h1>
     <p style="color: var(--text-muted); font-size: 0.95rem;">
-      統一管控報價議價留存、主管審核開單、工程師出貨交付與管理部入帳結案追蹤
+      統一管控報價議價留存、主管審核開單、工程師出貨交付、客戶驗收與管理部入帳結案追蹤
     </p>
   </div>
   <div style="display: flex; gap: 0.65rem; flex-wrap: wrap;">
@@ -47,6 +47,9 @@
     </a>
     <a href="?status=pending_shipment{% if query %}&q={{ query|urlencode }}{% endif %}" class="btn btn-sm {% if status_filter == 'pending_shipment' %}btn-primary{% else %}btn-outline{% endif %}" {% if status_counts.pending_shipment %}style="border-color: #7c3aed; color: {% if status_filter == 'pending_shipment' %}#fff{% else %}#6d28d9{% endif %};"{% endif %}>
       待出貨/交付 ({{ status_counts.pending_shipment|default:0 }})
+    </a>
+    <a href="?status=pending_acceptance{% if query %}&q={{ query|urlencode }}{% endif %}" class="btn btn-sm {% if status_filter == 'pending_acceptance' %}btn-primary{% else %}btn-outline{% endif %}" {% if status_counts.pending_acceptance %}style="border-color: #d97706; color: {% if status_filter == 'pending_acceptance' %}#fff{% else %}#b45309{% endif %};"{% endif %}>
+      待驗收 ({{ status_counts.pending_acceptance|default:0 }})
     </a>
     <a href="?status=pending_payment{% if query %}&q={{ query|urlencode }}{% endif %}" class="btn btn-sm {% if status_filter == 'pending_payment' %}btn-primary{% else %}btn-outline{% endif %}" {% if status_counts.pending_payment %}style="border-color: #2563eb; color: {% if status_filter == 'pending_payment' %}#fff{% else %}#1d4ed8{% endif %};"{% endif %}>
       待收款 ({{ status_counts.pending_payment|default:0 }})

@@ -6,9 +6,14 @@
 <style>
   .order-stepper {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     gap: 0.5rem;
     margin-bottom: 1.5rem;
+  }
+  @media (max-width: 1100px) {
+    .order-stepper {
+      grid-template-columns: repeat(3, 1fr);
+    }
   }
   @media (max-width: 768px) {
     .order-stepper {
@@ -28,6 +33,11 @@
   .stepper-step.is-done {
     background: rgba(16, 185, 129, 0.08);
     border-color: rgba(16, 185, 129, 0.4);
+  }
+  .stepper-step.is-skipped {
+    background: #f8fafc;
+    border: 1px dashed #cbd5e1;
+    opacity: 0.85;
   }
   .stepper-step.is-active {
     background: rgba(79, 70, 229, 0.08);
@@ -50,6 +60,10 @@
   .stepper-step.is-done .stepper-num {
     background: #059669;
     color: #ffffff;
+  }
+  .stepper-step.is-skipped .stepper-num {
+    background: #cbd5e1;
+    color: #475569;
   }
   .stepper-step.is-active .stepper-num {
     background: var(--primary);
@@ -105,31 +119,50 @@
       <div style="font-size: 0.72rem; color: var(--text-muted);">業務建單/上傳回簽</div>
     </div>
   </div>
-  <div class="stepper-step {% if order.status == 'pending_approval' %}is-active{% elif order.status == 'pending_shipment' or order.status == 'pending_payment' or order.status == 'closed' %}is-done{% endif %}">
-    <div class="stepper-num">{% if order.status == 'pending_shipment' or order.status == 'pending_payment' or order.status == 'closed' %}<i class="fa-solid fa-check"></i>{% else %}2{% endif %}</div>
+  <div class="stepper-step {% if order.status == 'pending_approval' %}is-active{% elif order.status == 'pending_shipment' or order.status == 'pending_acceptance' or order.status == 'pending_payment' or order.status == 'closed' %}is-done{% endif %}">
+    <div class="stepper-num">{% if order.status == 'pending_shipment' or order.status == 'pending_acceptance' or order.status == 'pending_payment' or order.status == 'closed' %}<i class="fa-solid fa-check"></i>{% else %}2{% endif %}</div>
     <div>
       <div style="font-weight: 700; font-size: 0.85rem;">2. 主管審核開單</div>
       <div style="font-size: 0.72rem; color: var(--text-muted);">開立授權與保固</div>
     </div>
   </div>
-  <div class="stepper-step {% if order.status == 'pending_shipment' %}is-active{% elif order.status == 'pending_payment' or order.status == 'closed' %}is-done{% endif %}">
-    <div class="stepper-num">{% if order.status == 'pending_payment' or order.status == 'closed' %}<i class="fa-solid fa-check"></i>{% else %}3{% endif %}</div>
+  <div class="stepper-step {% if order.status == 'pending_shipment' %}is-active{% elif order.status == 'pending_acceptance' or order.status == 'pending_payment' or order.status == 'closed' %}is-done{% endif %}">
+    <div class="stepper-num">{% if order.status == 'pending_acceptance' or order.status == 'pending_payment' or order.status == 'closed' %}<i class="fa-solid fa-check"></i>{% else %}3{% endif %}</div>
     <div>
       <div style="font-weight: 700; font-size: 0.85rem;">3. 工程師出貨交付</div>
       <div style="font-size: 0.72rem; color: var(--text-muted);">硬體配貨與檢查</div>
     </div>
   </div>
-  <div class="stepper-step {% if order.status == 'pending_payment' %}is-active{% elif order.status == 'closed' %}is-done{% endif %}">
-    <div class="stepper-num">{% if order.status == 'closed' %}<i class="fa-solid fa-check"></i>{% else %}4{% endif %}</div>
+  <div class="stepper-step {% if order.status == 'pending_acceptance' %}is-active{% elif order.status == 'pending_payment' or order.status == 'closed' %}{% if order.requires_acceptance %}is-done{% else %}is-skipped{% endif %}{% endif %}">
+    <div class="stepper-num">
+      {% if order.status == 'pending_payment' or order.status == 'closed' %}
+        {% if order.requires_acceptance %}<i class="fa-solid fa-check"></i>{% else %}<i class="fa-solid fa-forward"></i>{% endif %}
+      {% else %}4{% endif %}
+    </div>
     <div>
-      <div style="font-weight: 700; font-size: 0.85rem;">4. 業務待收款</div>
+      <div style="font-weight: 700; font-size: 0.85rem;">4. 客戶驗收</div>
+      <div style="font-size: 0.72rem; color: var(--text-muted);">
+        {% if order.status == 'pending_acceptance' %}
+          待確認驗收通過
+        {% elif order.status == 'pending_payment' or order.status == 'closed' %}
+          {% if order.requires_acceptance %}已完成驗收{% else %}免驗收 / 已略過{% endif %}
+        {% else %}
+          出貨後視需求驗收
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="stepper-step {% if order.status == 'pending_payment' %}is-active{% elif order.status == 'closed' %}is-done{% endif %}">
+    <div class="stepper-num">{% if order.status == 'closed' %}<i class="fa-solid fa-check"></i>{% else %}5{% endif %}</div>
+    <div>
+      <div style="font-weight: 700; font-size: 0.85rem;">5. 業務待收款</div>
       <div style="font-size: 0.72rem; color: var(--text-muted);">收款回報管理部</div>
     </div>
   </div>
   <div class="stepper-step {% if order.status == 'closed' %}is-done{% endif %}">
-    <div class="stepper-num">{% if order.status == 'closed' %}<i class="fa-solid fa-check"></i>{% else %}5{% endif %}</div>
+    <div class="stepper-num">{% if order.status == 'closed' %}<i class="fa-solid fa-check"></i>{% else %}6{% endif %}</div>
     <div>
-      <div style="font-weight: 700; font-size: 0.85rem;">5. 管理部結案</div>
+      <div style="font-weight: 700; font-size: 0.85rem;">6. 管理部結案</div>
       <div style="font-size: 0.72rem; color: var(--text-muted);">確認入帳歸檔</div>
     </div>
   </div>
@@ -230,7 +263,7 @@
 {% if order.status == 'pending_shipment' %}
   <div class="card" style="border: 2px solid #7c3aed; background: rgba(124, 58, 237, 0.04); margin-bottom: 1.5rem;">
     <div class="card-header">
-      <div class="card-title" style="color: #6d28d9;"><i class="fa-solid fa-truck-ramp-box"></i> 步驟 5：工程師檢查與出貨交付工作台</div>
+      <div class="card-title" style="color: #6d28d9;"><i class="fa-solid fa-truck-ramp-box"></i> 步驟 3：工程師檢查與出貨交付工作台</div>
       <span class="badge badge-repair">待出貨 / 待交付</span>
     </div>
     {% if can_ship_orders %}
@@ -296,8 +329,24 @@
           <input type="text" name="shipment_note" class="form-control" placeholder="例如：已完成燒機測試與序號貼標，宅配單號 #123456">
         </div>
 
-        <button type="submit" class="btn btn-primary" style="background: #6d28d9; border-color: #6d28d9;" onclick="return confirm('確認已完成檢查與出貨交付，將訂單狀態轉為「待收款」嗎？');">
-          <i class="fa-solid fa-truck-fast"></i> 確認檢查與出貨完畢（轉待收款）
+        <div class="form-group" style="margin-bottom: 1.15rem; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.85rem 1rem;">
+          <div style="font-weight: 700; font-size: 0.88rem; margin-bottom: 0.55rem; color: #334155;">
+            <i class="fa-solid fa-route" style="color: #6d28d9;"></i> 出貨後下一步流程 *
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 0.5rem;">
+            <label style="display: flex; align-items: flex-start; gap: 0.5rem; cursor: pointer; font-size: 0.88rem;">
+              <input type="radio" name="requires_acceptance" value="0" checked style="margin-top: 3px;">
+              <span><strong>免驗收，直接進入「業務待收款」</strong><span style="color: var(--text-muted);"> — 一般客戶無須驗收程序，業務可直接請款</span></span>
+            </label>
+            <label style="display: flex; align-items: flex-start; gap: 0.5rem; cursor: pointer; font-size: 0.88rem;">
+              <input type="radio" name="requires_acceptance" value="1" style="margin-top: 3px;">
+              <span><strong>需要客戶驗收，進入「待驗收」階段</strong><span style="color: var(--text-muted);"> — 須待業務或工程師確認客戶驗收通過後，才開放請款</span></span>
+            </label>
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary" style="background: #6d28d9; border-color: #6d28d9;" onclick="return confirmShipmentStep(this.form);">
+          <i class="fa-solid fa-truck-fast"></i> 確認檢查與出貨完畢
         </button>
       </form>
     {% else %}
@@ -308,12 +357,58 @@
   </div>
 {% endif %}
 
-<!-- 步驟 6：待收款追蹤與管理部入帳結案工作台 -->
+<!-- 步驟 4：客戶驗收確認工作台 -->
+{% if order.status == 'pending_acceptance' %}
+  <div class="card" style="border: 2px solid #d97706; background: rgba(245, 158, 11, 0.05); margin-bottom: 1.5rem;">
+    <div class="card-header">
+      <div class="card-title" style="color: #b45309;"><i class="fa-solid fa-clipboard-check"></i> 步驟 4：客戶驗收確認工作台</div>
+      {% if has_acceptance_doc %}
+        <span class="badge badge-available"><i class="fa-solid fa-check"></i> 已上傳驗收單 / 驗收證明</span>
+      {% else %}
+        <span class="badge badge-loaned"><i class="fa-solid fa-circle-info"></i> 尚未上傳驗收單</span>
+      {% endif %}
+    </div>
+    {% if can_accept_orders %}
+      <form method="post" action="{% url 'order-accept' order.pk %}">
+        {% csrf_token %}
+        <div style="display: grid; grid-template-columns: minmax(180px, 240px) 1fr; gap: 1rem; margin-bottom: 1rem; align-items: start;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label style="font-weight: 600;">實際驗收日期 *</label>
+            <input type="date" name="acceptance_date" class="form-control" value="{{ today_tw|date:'Y-m-d' }}" required>
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            {% if not has_acceptance_doc %}
+              <label style="font-weight: 600; color: #b45309;">
+                驗收備註 / 未附驗收單說明 *（尚未於下方「佐證附件」上傳驗收單時必填）：
+              </label>
+              <textarea name="acceptance_note" rows="2" class="form-control" placeholder="例如：客戶承辦人已於現場簽收並 Email 確認驗收通過，正本驗收單後續補上傳..."></textarea>
+            {% else %}
+              <label style="font-weight: 600;">驗收備註 (選填)</label>
+              <textarea name="acceptance_note" rows="2" class="form-control" placeholder="可補充驗收細節、客戶窗口確認資訊等 (選填)..."></textarea>
+            {% endif %}
+          </div>
+        </div>
+        <div style="font-size: 0.84rem; color: var(--text-muted); margin-bottom: 1rem;">
+          確認客戶驗收通過後，訂單狀態將推進為「業務待收款」，並自動通知業務與管理部進行請款與收款作業。
+        </div>
+        <button type="submit" class="btn btn-primary" style="background: #d97706; border-color: #d97706;" onclick="return confirm('確認訂單「{{ order.order_no }}」已完成客戶驗收，並將狀態推進至「業務待收款」嗎？');">
+          <i class="fa-solid fa-check-double"></i> 確認客戶驗收通過（轉待收款）
+        </button>
+      </form>
+    {% else %}
+      <div style="color: var(--text-muted); font-size: 0.9rem;">
+        本訂單已完成出貨交付，目前正在等待業務或工程師確認客戶驗收通過後方可進入請款階段。
+      </div>
+    {% endif %}
+  </div>
+{% endif %}
+
+<!-- 步驟 5~6：待收款追蹤與管理部入帳結案工作台 -->
 {% if order.status == 'pending_payment' or order.status == 'closed' or payments %}
 <div class="card" style="margin-bottom: 1.5rem; {% if order.status == 'pending_payment' %}border: 2px solid #2563eb;{% endif %}">
   <div class="card-header" style="flex-wrap: wrap; gap: 0.75rem;">
     <div class="card-title" style="color: {% if order.status == 'closed' %}#059669{% else %}#1d4ed8{% endif %};">
-      <i class="fa-solid fa-sack-dollar"></i> 步驟 6：訂單收款回報與管理部入帳結案追蹤
+      <i class="fa-solid fa-sack-dollar"></i> 步驟 5~6：訂單收款回報與管理部入帳結案追蹤
     </div>
     <div style="display: flex; gap: 0.75rem; align-items: center; font-size: 0.875rem;">
       <span>應收總額：<strong>NT$ {{ order.total_amount|floatformat:0 }}</strong></span>
@@ -489,7 +584,11 @@
         送審：{{ order.submitted_at|date:"Y-m-d H:i"|default:"-" }} ｜
         核准：{{ order.approved_by.username|default:"-" }} ({{ order.approved_at|date:"Y-m-d H:i"|default:"-" }})<br>
         出貨：{{ order.shipped_by.username|default:"-" }} ({{ order.shipped_at|date:"Y-m-d H:i"|default:"-" }}) ｜
+        驗收：{% if order.accepted_at %}{{ order.accepted_by.username|default:"-" }} ({{ order.acceptance_date|date:"Y-m-d"|default:"-" }}){% elif order.requires_acceptance %}待驗收{% elif order.shipped_at %}免驗收{% else %}-{% endif %} ｜
         結案：{{ order.closed_by.username|default:"-" }} ({{ order.closed_at|date:"Y-m-d H:i"|default:"-" }})
+        {% if order.acceptance_note %}
+          <div style="margin-top: 0.35rem; color: #92400e;"><strong>驗收備註：</strong>{{ order.acceptance_note }}</div>
+        {% endif %}
       </div>
     </div>
   </div>
@@ -833,6 +932,12 @@
 {% endif %}
 
 <script>
+function confirmShipmentStep(form) {
+  var checked = form.querySelector('input[name="requires_acceptance"]:checked');
+  var needAcc = checked && checked.value === '1';
+  var nextLabel = needAcc ? '「待驗收」' : '「業務待收款」';
+  return confirm('確認已完成檢查與出貨交付，並將訂單狀態轉為' + nextLabel + '嗎？');
+}
 function openRejectPaymentModal(paymentId, amtStr) {
   document.getElementById('rejectPayAmt').textContent = 'NT$ ' + amtStr;
   document.getElementById('rejectPaymentForm').action = '/orders/payments/' + paymentId + '/reject/';

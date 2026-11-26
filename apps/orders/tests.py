@@ -715,3 +715,151 @@ class OrderWorkflowTestCase(TestCase):
         manual_svc = CustomerServiceRecord.objects.get(service_no="SRV-MANUAL-0001")
         self.assertEqual(manual_svc.attachments.count(), 1)
         self.assertEqual(manual_svc.note, "客戶臨時加購")
+
+    def test_acceptance_workflow_flexible_proof_payment_gate_and_roles(self):
+        order = self._create_order_via_post(include_hardware=True)
+
+        # 1. 送審並由主管核准
+        self.client.force_login(self.sales_user)
+        self.client.post(
+            reverse("order-submit", kwargs={"pk": order.pk}),
+            data={"no_signed_quote_reason": "已取得客戶 Email 確認"},
+        )
+        self.client.force_login(self.manager_user)
+        self.client.post(reverse("order-approve", kwargs={"pk": order.pk}))
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_PENDING_SHIPMENT)
+
+        ct = MaintenanceContract.objects.get(source_order=order)
+        orig_ct_start = ct.start_date
+        orig_ct_end = ct.end_date
+
+        # 2. 工程師出貨並選擇「需要客戶驗收 (requires_acceptance=1)」
+        self.client.force_login(self.engineer_user)
+        hw_item = order.items.get(item_type=OrderItem.TYPE_HARDWARE)
+        self.client.post(
+            reverse("order-ship", kwargs={"pk": order.pk}),
+            data={
+                f"devices_item_{hw_item.pk}": [str(self.dev1.pk), str(self.dev2.pk)],
+                "shipment_note": "已送達客戶機房待驗收",
+                "requires_acceptance": "1",
+            },
+        )
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_PENDING_ACCEPTANCE)
+        self.assertTrue(order.requires_acceptance)
+
+        # 3. 訂單列表支援待驗收篩選
+        list_resp = self.client.get(reverse("order-list"), {"status": "pending_acceptance"})
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertContains(list_resp, order.order_no)
+
+        # 4. 待驗收階段嚴格卡關，不可回報收款
+        self.client.force_login(self.sales_user)
+        self.client.post(
+            reverse("order-payment-report", kwargs={"pk": order.pk}),
+            data={
+                "amount": "100000",
+                "payment_date": "2026-11-26",
+                "payment_method": "bank_transfer",
+                "reference_no": "99999",
+            },
+        )
+        self.assertEqual(order.payments.count(), 0)
+
+        # 5. 管理部 (無編輯/出貨權限) 不可執行確認驗收
+        self.client.force_login(self.finance_user)
+        self.client.post(
+            reverse("order-accept", kwargs={"pk": order.pk}),
+            data={"acceptance_date": "2026-12-01", "acceptance_note": "財務嘗試驗收"},
+        )
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_PENDING_ACCEPTANCE)
+
+        # 6. 未上傳驗收單且未填驗收備註 -> 阻擋確認驗收
+        self.client.force_login(self.sales_user)
+        self.client.post(
+            reverse("order-accept", kwargs={"pk": order.pk}),
+            data={"acceptance_date": "2026-12-01", "acceptance_note": ""},
+        )
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_PENDING_ACCEPTANCE)
+
+        # 7. 上傳「驗收單 / 驗收證明」後，業務可不填備註直接完成驗收
+        acc_pdf = SimpleUploadedFile("acceptance_cert.pdf", b"%PDF-1.4 accepted", content_type="application/pdf")
+        self.client.post(
+            reverse("order-attachment-upload", kwargs={"pk": order.pk}),
+            data={"attachment_type": "acceptance_doc", "file": acc_pdf, "note": "客戶簽章驗收單"},
+        )
+        self.assertTrue(order.has_acceptance_doc_attachment)
+        acc_att = order.attachments.get(attachment_type=OrderAttachment.TYPE_ACCEPTANCE_DOC)
+
+        self.client.post(
+            reverse("order-accept", kwargs={"pk": order.pk}),
+            data={"acceptance_date": "2026-12-01", "acceptance_note": ""},
+        )
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_PENDING_PAYMENT)
+        self.assertEqual(order.accepted_by, self.sales_user)
+        self.assertEqual(order.acceptance_date, datetime.date(2026, 12, 1))
+        self.assertIsNotNone(order.accepted_at)
+
+        # 8. 確認保固合約起迄日維持不變（不隨驗收日重算）
+        ct.refresh_from_db()
+        self.assertEqual(ct.start_date, orig_ct_start)
+        self.assertEqual(ct.end_date, orig_ct_end)
+
+        # 9. 已驗收轉待收款後，受保護的驗收單附件不可被一般業務刪除
+        self.client.post(reverse("order-attachment-delete", kwargs={"att_id": acc_att.pk}))
+        self.assertTrue(OrderAttachment.objects.filter(pk=acc_att.pk).exists())
+
+        # 10. 轉為待收款後即可正常回報收款
+        self.client.post(
+            reverse("order-payment-report", kwargs={"pk": order.pk}),
+            data={
+                "amount": "231000",
+                "payment_date": "2026-12-05",
+                "payment_method": "bank_transfer",
+                "reference_no": "54321",
+            },
+        )
+        self.assertEqual(order.payments.count(), 1)
+
+    def test_acceptance_by_engineer_with_note_and_skip_acceptance_display(self):
+        # 驗證工程師可用「未附驗收單說明」完成驗收，且待驗收訂單可正常作廢回收資源
+        order = self._create_order_via_post(include_hardware=False)
+        self.client.force_login(self.sales_user)
+        self.client.post(
+            reverse("order-submit", kwargs={"pk": order.pk}),
+            data={"no_signed_quote_reason": "急單確認"},
+        )
+        self.client.force_login(self.manager_user)
+        self.client.post(reverse("order-approve", kwargs={"pk": order.pk}))
+
+        # 工程師出貨選需驗收 -> 再由工程師填寫未附驗收單說明確認驗收通過
+        self.client.force_login(self.engineer_user)
+        self.client.post(
+            reverse("order-ship", kwargs={"pk": order.pk}),
+            data={"shipment_note": "軟體安裝完成", "requires_acceptance": "1"},
+        )
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_PENDING_ACCEPTANCE)
+
+        self.client.post(
+            reverse("order-accept", kwargs={"pk": order.pk}),
+            data={"acceptance_date": "2026-12-02", "acceptance_note": "客戶已口頭確認驗收，書面後補"},
+        )
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_PENDING_PAYMENT)
+        self.assertEqual(order.accepted_by, self.engineer_user)
+
+        # 驗證免驗收時詳情頁進度條顯示「免驗收 / 已略過」
+        order.requires_acceptance = False
+        order.save(update_fields=["requires_acceptance"])
+        detail_resp = self.client.get(reverse("order-detail", kwargs={"pk": order.pk}))
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertContains(detail_resp, "免驗收 / 已略過")
+
+        # 驗證 Excel 匯出正常回傳 200
+        export_resp = self.client.get(reverse("order-export"))
+        self.assertEqual(export_resp.status_code, 200)

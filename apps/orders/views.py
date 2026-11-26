@@ -38,6 +38,7 @@ from .services import (
     build_order_snapshot_dict,
     cancel_order,
     close_order_manually,
+    confirm_order_acceptance,
     confirm_order_payment,
     confirm_order_shipment,
     create_order_version_snapshot,
@@ -394,6 +395,7 @@ def _scoped_orders_qs(user):
         "created_by",
         "approved_by",
         "shipped_by",
+        "accepted_by",
         "closed_by",
     ).prefetch_related("payments")
     return filter_by_customer_scope(user, qs, customer_lookup="customer")
@@ -531,6 +533,9 @@ def order_export(request):
         "尚欠餘額",
         "審核主管",
         "出貨工程師",
+        "是否需驗收",
+        "驗收確認人員",
+        "實際驗收日期",
         "結案人員",
         "建立時間",
     ]
@@ -555,6 +560,9 @@ def order_export(request):
             int(o.unpaid_balance or 0),
             o.approved_by.username if o.approved_by else "-",
             o.shipped_by.username if o.shipped_by else "-",
+            "是" if o.requires_acceptance else "否",
+            o.accepted_by.username if o.accepted_by else "-",
+            o.acceptance_date.strftime("%Y-%m-%d") if o.acceptance_date else "-",
             o.closed_by.username if o.closed_by else "-",
             o.created_at.astimezone(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M"),
         ])
@@ -955,6 +963,7 @@ def order_detail(request, pk):
             "created_by",
             "approved_by",
             "shipped_by",
+            "accepted_by",
             "closed_by",
             "cancelled_by",
         ).prefetch_related(
@@ -1052,6 +1061,7 @@ def order_detail(request, pk):
     elif order.status in (
         Order.STATUS_PENDING_APPROVAL,
         Order.STATUS_PENDING_SHIPMENT,
+        Order.STATUS_PENDING_ACCEPTANCE,
         Order.STATUS_PENDING_PAYMENT,
     ):
         can_cancel = can_approve or user_can_manage_system(request.user) or request.user.is_superuser
@@ -1075,9 +1085,12 @@ def order_detail(request, pk):
             "can_edit_orders": can_edit,
             "can_approve_orders": can_approve,
             "can_ship_orders": can_ship,
+            "can_accept_orders": can_edit or can_ship,
             "can_close_orders": can_close,
             "can_cancel_order": can_cancel,
             "has_signed_quote": order.has_signed_quote_attachment,
+            "has_acceptance_doc": order.has_acceptance_doc_attachment,
+            "today_tw": timezone.now().astimezone(TAIPEI_TZ).date(),
         },
     )
 
@@ -1162,12 +1175,48 @@ def order_ship(request, pk):
             license_keys[lic.pk] = k_val
 
     shipment_note = request.POST.get("shipment_note", "").strip()
+    requires_acceptance = request.POST.get("requires_acceptance", "0").strip().lower() in ("1", "true", "yes", "on")
     ok, msg = confirm_order_shipment(
         order=order,
         engineer=request.user,
         device_allocations=device_allocations,
         license_keys=license_keys,
         shipment_note=shipment_note,
+        requires_acceptance=requires_acceptance,
+        ip_address=_client_ip(request),
+    )
+    if ok:
+        messages.success(request, msg)
+    else:
+        messages.error(request, msg)
+    return redirect("order-detail", pk=order.pk)
+
+
+@login_required
+@require_POST
+def order_accept(request, pk):
+    order = get_object_or_404(Order, pk=pk)
+    if not _can_access_order(request.user, order) or not (
+        user_can_edit_orders(request.user) or user_can_ship_orders(request.user)
+    ):
+        messages.error(request, "權限不足：僅限具備「訂單編輯」或「訂單出貨」權限之業務／工程師確認驗收。")
+        return redirect("order-detail", pk=order.pk)
+
+    acc_date_raw = request.POST.get("acceptance_date", "").strip()
+    acc_date = None
+    if acc_date_raw:
+        try:
+            acc_date = datetime.date.fromisoformat(acc_date_raw)
+        except ValueError:
+            messages.error(request, "實際驗收日期格式不正確，請重新選擇日期。")
+            return redirect("order-detail", pk=order.pk)
+
+    acceptance_note = request.POST.get("acceptance_note", "").strip()
+    ok, msg = confirm_order_acceptance(
+        order=order,
+        actor=request.user,
+        acceptance_date=acc_date,
+        acceptance_note=acceptance_note,
         ip_address=_client_ip(request),
     )
     if ok:
@@ -1409,6 +1458,14 @@ def order_attachment_delete(request, att_id):
 
     if not order.is_editable_by_sales and att.attachment_type == OrderAttachment.TYPE_SIGNED_QUOTE and not request.user.is_superuser:
         messages.error(request, "訂單已送審或核准，受保護的「回簽報價單」佐證附件不可刪除。")
+        return redirect("order-detail", pk=order.pk)
+
+    if (
+        order.status in (Order.STATUS_PENDING_PAYMENT, Order.STATUS_CLOSED)
+        and att.attachment_type == OrderAttachment.TYPE_ACCEPTANCE_DOC
+        and not request.user.is_superuser
+    ):
+        messages.error(request, "訂單已完成驗收進入請款/結案階段，受保護的「驗收單 / 驗收證明」佐證附件不可刪除。")
         return redirect("order-detail", pk=order.pk)
 
     fname = att.filename

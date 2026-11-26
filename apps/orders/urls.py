@@ -15,6 +15,7 @@ urlpatterns = [
     path("<int:pk>/approve/", views.order_approve, name="order-approve"),
     path("<int:pk>/reject/", views.order_reject, name="order-reject"),
     path("<int:pk>/ship/", views.order_ship, name="order-ship"),
+    path("<int:pk>/accept/", views.order_accept, name="order-accept"),
     path("<int:pk>/payments/report/", views.order_payment_report, name="order-payment-report"),
     path("payments/<int:payment_id>/confirm/", views.order_payment_confirm, name="order-payment-confirm"),
     path("payments/<int:payment_id>/reject/", views.order_payment_reject, name="order-payment-reject"),
