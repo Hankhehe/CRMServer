@@ -126,7 +126,10 @@
       </div>
     </div>
   </div>
-  <div>
+  <div style="display: flex; gap: 0.65rem; flex-wrap: wrap;">
+    <a href="/api/v1/docs" target="_blank" rel="noopener" class="btn btn-outline">
+      <i class="fa-solid fa-book-open-reader"></i> API 文件 (Swagger)
+    </a>
     {% if not profile.distinguished_name %}
       <a href="{% url 'change-own-password' %}" class="btn btn-outline">
         <i class="fa-solid fa-key"></i> 修改登入密碼
@@ -159,6 +162,12 @@
     {% else %}
       <span class="tab-badge">已關閉收信</span>
     {% endif %}
+  </button>
+
+  <button type="button" class="center-tab-btn {% if active_tab == 'api_tokens' %}active{% endif %}" onclick="switchCenterTab('api_tokens')" id="tab-btn-api_tokens">
+    <i class="fa-solid fa-key"></i>
+    <span>API 金鑰管理</span>
+    <span class="tab-badge">{{ active_api_tokens_count }} 組有效</span>
   </button>
 </div>
 
@@ -468,9 +477,180 @@
   </div>
 </div>
 
+<!-- Tab 4: API 金鑰管理 (Personal API Token & OAuth2 Sessions) -->
+<div id="tab-pane-api_tokens" style="display: {% if active_tab == 'api_tokens' %}block{% else %}none{% endif %};">
+  {% if newly_created_api_token %}
+  <div class="card" style="margin-bottom: 1.5rem; border: 2px solid #10b981; background: rgba(16, 185, 129, 0.06);">
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.75rem;">
+      <div>
+        <div style="font-weight: 700; font-size: 1.05rem; color: #047857; display: flex; align-items: center; gap: 0.5rem;">
+          <i class="fa-solid fa-circle-check"></i> 新個人 API 金鑰「{{ newly_created_api_token.name }}」已簽發（效期：{{ newly_created_api_token.expiry_label }}）
+        </div>
+        <div style="font-size: 0.85rem; color: #b45309; font-weight: 600; margin-top: 0.25rem;">
+          <i class="fa-solid fa-triangle-exclamation"></i> 為保障資安，資料庫僅保存 SHA-256 雜湊值，此明文金鑰只會顯示這一次，離開本頁後無法再次查看！
+        </div>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" onclick="copyNewApiToken()">
+        <i class="fa-regular fa-copy"></i> 複製金鑰
+      </button>
+    </div>
+    <div style="background: #0f172a; color: #38bdf8; padding: 0.85rem 1rem; border-radius: 8px; font-family: monospace; font-size: 0.92rem; word-break: break-all;" id="newly-created-token-box">{{ newly_created_api_token.raw_token }}</div>
+  </div>
+  {% endif %}
+
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 1.25rem; margin-bottom: 1.5rem;">
+    <!-- 建立新個人 API 金鑰 -->
+    <div class="card" style="margin-bottom: 0;">
+      <h2 style="font-size: 1.12rem; font-weight: 700; margin-bottom: 0.5rem; display: flex; align-items: center; gap: 0.5rem;">
+        <i class="fa-solid fa-plus-circle" style="color: var(--primary);"></i> 簽發新的個人 API 金鑰
+      </h2>
+      <p style="font-size: 0.86rem; color: var(--text-muted); margin-bottom: 1rem; line-height: 1.5;">
+        供 Antigravity、統計分析腳本或自動化工具查詢 CRM 資料使用，權限與資料視野完全等同於您目前的帳號角色（<strong>{{ user_role }}</strong>）。
+      </p>
+      <form method="post" action="/account-center/?tab=api_tokens">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="create_api_token">
+        <div class="form-group" style="margin-bottom: 0.9rem;">
+          <label style="display: block; font-weight: 600; font-size: 0.88rem; margin-bottom: 0.35rem;">金鑰名稱 / 用途備註</label>
+          <input type="text" name="token_name" class="form-control" placeholder="例如：Antigravity 查詢用 / 客戶分數統計腳本" maxlength="100" required>
+        </div>
+        <div class="form-group" style="margin-bottom: 1.1rem;">
+          <label style="display: block; font-weight: 600; font-size: 0.88rem; margin-bottom: 0.35rem;">有效期限</label>
+          <select name="expiry_days" class="form-control">
+            <option value="90" selected>90 天（推薦）</option>
+            <option value="30">30 天</option>
+            <option value="365">365 天（1 年）</option>
+            <option value="never">永不過期（可隨時手動撤銷）</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary">
+          <i class="fa-solid fa-key"></i> 立即產生 API 金鑰
+        </button>
+      </form>
+    </div>
+
+    <!-- API & Swagger 快速連線說明 -->
+    <div class="card" style="margin-bottom: 0; background: #f8fafc;">
+      <h2 style="font-size: 1.12rem; font-weight: 700; margin-bottom: 0.5rem; display: flex; align-items: center; gap: 0.5rem;">
+        <i class="fa-solid fa-terminal" style="color: var(--primary);"></i> API 與 Swagger 使用方式
+      </h2>
+      <div style="font-size: 0.86rem; color: var(--text-muted); line-height: 1.65;">
+        <div style="margin-bottom: 0.65rem;">
+          <strong>1. Swagger 互動文件：</strong>
+          <a href="/api/v1/docs" target="_blank" rel="noopener" style="color: var(--primary); font-weight: 600;">開啟 /api/v1/docs <i class="fa-solid fa-arrow-up-right-from-square" style="font-size: 0.75rem;"></i></a>
+          （點選右上角 <code>Authorize</code> 可用帳密走 OAuth2 登入，或直接貼上個人金鑰）。
+        </div>
+        <div style="margin-bottom: 0.65rem;">
+          <strong>2. AD 網域帳號 OAuth2 驗證提示：</strong>
+          於 OAuth2 登入時，一般帳號走本機驗證；AD 帳號請輸入 <code>ad\您的AD帳號</code> 或勾選 <code>ad</code> Scope。
+        </div>
+        <div>
+          <strong>3. Header 呼叫範例：</strong>
+          <pre style="background: #1e293b; color: #e2e8f0; padding: 0.65rem 0.85rem; border-radius: 8px; font-size: 0.78rem; overflow-x: auto; margin-top: 0.35rem;">curl -H "Authorization: Bearer &lt;您的_API_TOKEN&gt;" \
+  {{ request.scheme }}://{{ request.get_host }}/api/v1/customers/stats</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 已簽發之金鑰清單 -->
+  <div class="card">
+    <h2 style="font-size: 1.12rem; font-weight: 700; margin-bottom: 1rem;">
+      <i class="fa-solid fa-list-ul" style="color: var(--primary);"></i> 我的 API 金鑰與 OAuth2 存取紀錄
+    </h2>
+    <div class="table-responsive">
+      <table>
+        <thead>
+          <tr>
+            <th>名稱 / 用途</th>
+            <th>類型</th>
+            <th>前綴識別碼</th>
+            <th>狀態</th>
+            <th>建立時間</th>
+            <th>到期時間</th>
+            <th>最後使用時間 / IP</th>
+            <th style="text-align: right;">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for tok in my_api_tokens %}
+          <tr>
+            <td><strong>{{ tok.name }}</strong></td>
+            <td>
+              {% if tok.token_type == 'personal' %}
+                <span class="badge badge-primary">個人 API 金鑰</span>
+              {% else %}
+                <span class="badge badge-secondary">OAuth2 Access</span>
+              {% endif %}
+            </td>
+            <td><code>{{ tok.token_prefix }}...</code></td>
+            <td>
+              {% if tok.is_valid_now %}
+                <span class="badge badge-available">生效中</span>
+              {% elif not tok.is_active %}
+                <span class="badge badge-scrapped">已撤銷</span>
+              {% else %}
+                <span class="badge badge-loaned">{{ tok.status_label }}</span>
+              {% endif %}
+            </td>
+            <td style="font-size: 0.85rem;">{{ tok.created_at|date:"Y-m-d H:i" }}</td>
+            <td style="font-size: 0.85rem;">
+              {% if tok.expires_at %}
+                {{ tok.expires_at|date:"Y-m-d H:i" }}
+              {% else %}
+                <span style="color: #059669; font-weight: 600;">永不過期</span>
+              {% endif %}
+            </td>
+            <td style="font-size: 0.85rem; color: var(--text-muted);">
+              {% if tok.last_used_at %}
+                {{ tok.last_used_at|date:"Y-m-d H:i" }}
+                {% if tok.last_used_ip %}<div style="font-size: 0.75rem;">IP: {{ tok.last_used_ip }}</div>{% endif %}
+              {% else %}
+                尚未呼叫過
+              {% endif %}
+            </td>
+            <td style="text-align: right;">
+              {% if tok.is_active and not tok.is_expired %}
+              <form method="post" action="/account-center/?tab=api_tokens" style="display: inline;" onsubmit="return confirm('確定要撤銷金鑰「{{ tok.name }} ({{ tok.token_prefix }}...)」嗎？撤銷後使用此金鑰的腳本將立即無法存取。');">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="revoke_api_token">
+                <input type="hidden" name="token_id" value="{{ tok.pk }}">
+                <button type="submit" class="btn btn-danger btn-sm">
+                  <i class="fa-solid fa-ban"></i> 撤銷
+                </button>
+              </form>
+              {% else %}
+                <span style="color: var(--text-muted); font-size: 0.8rem;">-</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 2rem;">
+              目前尚未建立任何 API 金鑰。您可於上方表單簽發個人 API 金鑰。
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
 <script>
+  function copyNewApiToken() {
+    const el = document.getElementById('newly-created-token-box');
+    if (!el) return;
+    const text = el.textContent.trim();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => alert('API 金鑰已複製到剪貼簿！'));
+    } else {
+      window.prompt('請複製以下 API 金鑰：', text);
+    }
+  }
+
   function switchCenterTab(tabName) {
-    ['followed', 'comments', 'settings'].forEach(t => {
+    ['followed', 'comments', 'settings', 'api_tokens'].forEach(t => {
       const pane = document.getElementById('tab-pane-' + t);
       const btn = document.getElementById('tab-btn-' + t);
       if (pane) pane.style.display = (t === tabName) ? 'block' : 'none';

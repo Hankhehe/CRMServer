@@ -23,7 +23,7 @@
 
 <!-- 分頁切換 Tabs -->
 <div style="display: flex; gap: 0.5rem; margin-bottom: 1.5rem; border-bottom: 1px solid var(--glass-border); padding-bottom: 0.75rem; flex-wrap: wrap;">
-  <a href="?tab=accounts" class="btn {% if active_tab == 'accounts' or not active_tab and active_tab != 'roles' and active_tab != 'approval' and active_tab != 'timeout' %}btn-primary{% else %}btn-outline{% endif %} btn-sm" style="font-weight: 600;">
+  <a href="?tab=accounts" class="btn {% if active_tab == 'accounts' or not active_tab and active_tab != 'roles' and active_tab != 'approval' and active_tab != 'timeout' and active_tab != 'api_tokens' %}btn-primary{% else %}btn-outline{% endif %} btn-sm" style="font-weight: 600;">
     <i class="fa-solid fa-users"></i> 帳號列表 ({{ users|length }})
   </a>
   <a href="?tab=roles" class="btn {% if active_tab == 'roles' %}btn-primary{% else %}btn-outline{% endif %} btn-sm" style="font-weight: 600;">
@@ -34,6 +34,9 @@
   </a>
   <a href="?tab=timeout" class="btn {% if active_tab == 'timeout' %}btn-primary{% else %}btn-outline{% endif %} btn-sm" style="font-weight: 600;">
     <i class="fa-solid fa-clock"></i> 閒置登出時間設定
+  </a>
+  <a href="?tab=api_tokens" class="btn {% if active_tab == 'api_tokens' %}btn-primary{% else %}btn-outline{% endif %} btn-sm" style="font-weight: 600;">
+    <i class="fa-solid fa-key"></i> API Token 控管 ({{ active_api_tokens_total }})
   </a>
 </div>
 
@@ -327,6 +330,108 @@
         <i class="fa-solid fa-floppy-disk"></i> 儲存設定
       </button>
     </form>
+  </div>
+
+{% elif active_tab == 'api_tokens' %}
+  <!-- 全系統 API Token 控管 Tab -->
+  <div class="card">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
+      <div>
+        <h2 style="font-size: 1.15rem; font-weight: 600; margin: 0;">
+          <i class="fa-solid fa-key" style="color: var(--primary);"></i> 全系統 API Token 監控與撤銷管理
+        </h2>
+        <div style="font-size: 0.85rem; color: var(--text-muted); margin-top: 0.25rem;">
+          管理員可於此檢視所有帳號簽發的個人 API 金鑰與 OAuth2 Access Token 使用紀錄，並可隨時強制撤銷異常金鑰（停用帳號時其所有 Token 亦會自動失效）。
+        </div>
+      </div>
+      <a href="/api/v1/docs" target="_blank" rel="noopener" class="btn btn-outline btn-sm">
+        <i class="fa-solid fa-book-open-reader"></i> 開啟 Swagger API 文件
+      </a>
+    </div>
+
+    <div class="table-responsive">
+      <table>
+        <thead>
+          <tr>
+            <th>所屬帳號</th>
+            <th>金鑰名稱</th>
+            <th>類型</th>
+            <th>前綴識別碼</th>
+            <th>狀態</th>
+            <th>建立時間</th>
+            <th>到期時間</th>
+            <th>最後呼叫時間 / IP</th>
+            <th style="text-align: right;">強制操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for tok in api_tokens %}
+            <tr>
+              <td>
+                <strong>{{ tok.user.username }}</strong>
+                {% if not tok.user.is_active %}
+                  <span class="badge badge-scrapped" style="font-size: 0.7rem;">帳號停用</span>
+                {% endif %}
+              </td>
+              <td>{{ tok.name }}</td>
+              <td>
+                {% if tok.token_type == 'personal' %}
+                  <span class="badge badge-primary">個人 API 金鑰</span>
+                {% else %}
+                  <span class="badge badge-secondary">OAuth2 Access</span>
+                {% endif %}
+              </td>
+              <td><code>{{ tok.token_prefix }}...</code></td>
+              <td>
+                {% if tok.is_valid_now %}
+                  <span class="badge badge-available">生效中</span>
+                {% elif not tok.is_active %}
+                  <span class="badge badge-scrapped">已撤銷</span>
+                {% else %}
+                  <span class="badge badge-loaned">{{ tok.status_label }}</span>
+                {% endif %}
+              </td>
+              <td style="font-size: 0.85rem;">{{ tok.created_at|date:"Y-m-d H:i" }}</td>
+              <td style="font-size: 0.85rem;">
+                {% if tok.expires_at %}
+                  {{ tok.expires_at|date:"Y-m-d H:i" }}
+                {% else %}
+                  <span style="color: #059669; font-weight: 600;">永不過期</span>
+                {% endif %}
+              </td>
+              <td style="font-size: 0.85rem; color: var(--text-muted);">
+                {% if tok.last_used_at %}
+                  {{ tok.last_used_at|date:"Y-m-d H:i" }}
+                  {% if tok.last_used_ip %}<div style="font-size: 0.75rem;">IP: {{ tok.last_used_ip }}</div>{% endif %}
+                {% else %}
+                  尚未呼叫過
+                {% endif %}
+              </td>
+              <td style="text-align: right; white-space: nowrap;">
+                {% if tok.is_active and not tok.is_expired %}
+                  <form method="post" action="?tab=api_tokens" style="display: inline;" onsubmit="return confirm('確定要強制撤銷帳號「{{ tok.user.username }}」的金鑰 ({{ tok.token_prefix }}...) 嗎？');">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="admin_revoke_api_token">
+                    <input type="hidden" name="token_id" value="{{ tok.pk }}">
+                    <button type="submit" class="btn btn-danger btn-sm">
+                      <i class="fa-solid fa-ban"></i> 強制撤銷
+                    </button>
+                  </form>
+                {% else %}
+                  <span style="color: var(--text-muted); font-size: 0.8rem;">-</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="9" style="text-align: center; color: var(--text-muted); padding: 2rem;">
+                目前全系統尚無已簽發之 API Token。
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </div>
 
 {% else %}

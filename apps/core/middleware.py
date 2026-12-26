@@ -17,6 +17,9 @@ class SessionIdleTimeoutMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        if request.path.startswith("/api/"):
+            return self.get_response(request)
+
         if request.user.is_authenticated:
             # Determine configured idle timeout in minutes
             try:

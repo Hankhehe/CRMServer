@@ -17,7 +17,7 @@ from django.http import JsonResponse, FileResponse
 from django.conf import settings
 from django.utils import timezone
 
-from .models import AuditLog, OuPermission, Role, SystemSetting, UserProfile
+from .models import ApiToken, AuditLog, OuPermission, Role, SystemSetting, UserProfile
 from .permissions import (
     user_can_manage_system,
     user_can_view_crm,
@@ -302,6 +302,75 @@ def account_center(request):
                 return redirect("/account-center/?tab=settings")
             else:
                 active_tab = "settings"
+        elif action == "create_api_token":
+            token_name = (request.POST.get("token_name") or "").strip()[:100] or "個人 API 金鑰"
+            expiry_choice = (request.POST.get("expiry_days") or "90").strip()
+            expiry_map = {
+                "30": 30 * 86400,
+                "90": 90 * 86400,
+                "365": 365 * 86400,
+                "never": None,
+            }
+            expires_in = expiry_map.get(expiry_choice, 90 * 86400)
+            expiry_label = "永不過期" if expiry_choice == "never" else f"{expiry_choice if expiry_choice in expiry_map else '90'} 天"
+            acc_type = "ad" if (profile.distinguished_name or user.username.endswith("_ad")) else "local"
+
+            token_obj, raw_token = ApiToken.issue_token(
+                user=user,
+                token_type=ApiToken.TOKEN_TYPE_PERSONAL,
+                name=token_name,
+                expires_in_seconds=expires_in,
+                account_type=acc_type,
+                created_by=user,
+                ip_address=_client_ip(request),
+            )
+            log_action(
+                user=user,
+                action="建立個人 API 金鑰",
+                target_type="ApiToken",
+                target_identifier=token_obj.token_prefix,
+                detail=f"名稱: {token_name}, 效期: {expiry_label}",
+                ip_address=_client_ip(request),
+            )
+            request.session["newly_created_api_token"] = {
+                "raw_token": raw_token,
+                "name": token_obj.name,
+                "prefix": token_obj.token_prefix,
+                "expiry_label": expiry_label,
+            }
+            messages.success(request, f"已成功建立個人 API 金鑰「{token_name}」！請立即複製保存金鑰明文。")
+            return redirect("/account-center/?tab=api_tokens")
+        elif action == "revoke_api_token":
+            token_id = request.POST.get("token_id")
+            token_obj = ApiToken.objects.filter(pk=token_id, user=user).first()
+            if token_obj and token_obj.is_active:
+                if token_obj.parent_token_id:
+                    token_obj.parent_token.revoke()
+                token_obj.revoke()
+                log_action(
+                    user=user,
+                    action="撤銷個人 API 金鑰",
+                    target_type="ApiToken",
+                    target_identifier=token_obj.token_prefix,
+                    detail=f"名稱: {token_obj.name}, 類型: {token_obj.get_token_type_display()}",
+                    ip_address=_client_ip(request),
+                )
+                messages.success(request, f"API 金鑰（{token_obj.token_prefix}...）已撤銷失效。")
+            else:
+                messages.warning(request, "找不到該金鑰或金鑰已處於撤銷狀態。")
+            return redirect("/account-center/?tab=api_tokens")
+
+    if request.method == "POST" and "pref_form" not in locals():
+        pref_form = AccountNotificationPreferenceForm(
+            initial={
+                "email": user.email,
+                "first_name": user.first_name,
+                "last_name": user.last_name,
+                "receive_email_notifications": profile.receive_email_notifications,
+                "notify_on_new_comment": profile.notify_on_new_comment,
+                "notify_on_data_change": profile.notify_on_data_change,
+            }
+        )
     else:
         pref_form = AccountNotificationPreferenceForm(
             initial={
@@ -351,6 +420,16 @@ def account_center(request):
     comments_paginator = Paginator(my_comments_qs, 20)
     comments_page = comments_paginator.get_page(request.GET.get("cpage"))
 
+    # 3. 個人 API 金鑰清單 (排除內部 Refresh Token)
+    ApiToken.cleanup_expired_oauth_tokens()
+    my_api_tokens = list(
+        ApiToken.objects.filter(user=user)
+        .exclude(token_type=ApiToken.TOKEN_TYPE_OAUTH_REFRESH)
+        .order_by("-is_active", "-created_at")
+    )
+    active_api_tokens_count = sum(1 for t in my_api_tokens if t.is_valid_now)
+    newly_created_api_token = request.session.pop("newly_created_api_token", None)
+
     return render(
         request,
         "core/account_center.html",
@@ -367,6 +446,9 @@ def account_center(request):
             "q_comments": q_comments,
             "comment_type": comment_type,
             "activity_type_choices": CustomerActivityLog.ACTIVITY_TYPE_CHOICES,
+            "my_api_tokens": my_api_tokens,
+            "active_api_tokens_count": active_api_tokens_count,
+            "newly_created_api_token": newly_created_api_token,
         },
     )
 
@@ -469,9 +551,58 @@ def account_list(request):
                         approved_cnt += 1
                 messages.success(request, f"已一鍵核准放行 {approved_cnt} 筆待覆核的硬體設備出庫申請！")
             return redirect("/accounts/?tab=approval")
+        elif action == "admin_revoke_api_token":
+            token_id = request.POST.get("token_id")
+            token_obj = ApiToken.objects.select_related("user").filter(pk=token_id).first()
+            if token_obj and token_obj.is_active:
+                if token_obj.parent_token_id:
+                    token_obj.parent_token.revoke()
+                token_obj.revoke()
+                log_action(
+                    user=request.user,
+                    action="管理員強制撤銷 API Token",
+                    target_type="ApiToken",
+                    target_identifier=f"{token_obj.user.username} ({token_obj.token_prefix})",
+                    detail=f"名稱: {token_obj.name}, 類型: {token_obj.get_token_type_display()}",
+                    ip_address=_client_ip(request),
+                )
+                messages.success(
+                    request,
+                    f"已強制撤銷帳號「{token_obj.user.username}」的 API Token（{token_obj.token_prefix}...）。",
+                )
+            else:
+                messages.warning(request, "該 API Token 不存在或已撤銷。")
+            return redirect("/accounts/?tab=api_tokens")
+        elif action == "admin_revoke_user_all_tokens":
+            target_uid = request.POST.get("target_user_id")
+            target_u = User.objects.filter(pk=target_uid).first()
+            if target_u:
+                now_ts = timezone.now()
+                revoked_cnt = ApiToken.objects.filter(user=target_u, is_active=True).update(
+                    is_active=False,
+                    revoked_at=now_ts,
+                )
+                log_action(
+                    user=request.user,
+                    action="管理員撤銷帳號所有 API Token",
+                    target_type="ApiToken",
+                    target_identifier=target_u.username,
+                    detail=f"共撤銷 {revoked_cnt} 筆有效 Token",
+                    ip_address=_client_ip(request),
+                )
+                messages.success(request, f"已強制撤銷帳號「{target_u.username}」名下所有有效 API Token！")
+            return redirect("/accounts/?tab=api_tokens")
 
     users = User.objects.select_related("profile", "profile__role_obj").order_by("-is_superuser", "username")
     roles = Role.objects.annotate(user_count=Count("users")).order_by("-is_system", "name")
+
+    ApiToken.cleanup_expired_oauth_tokens()
+    all_api_tokens = list(
+        ApiToken.objects.select_related("user", "created_by")
+        .exclude(token_type=ApiToken.TOKEN_TYPE_OAUTH_REFRESH)
+        .order_by("-is_active", "-created_at")[:200]
+    )
+    active_api_tokens_total = sum(1 for t in all_api_tokens if t.is_valid_now)
 
     from apps.hardware.models import HardwareOutboundApproval
     pending_summary = {
@@ -491,6 +622,8 @@ def account_list(request):
             "timeout_form": timeout_form,
             "approval_form": approval_form,
             "pending_summary": pending_summary,
+            "api_tokens": all_api_tokens,
+            "active_api_tokens_total": active_api_tokens_total,
         },
     )
 

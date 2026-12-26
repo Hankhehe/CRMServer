@@ -2,6 +2,10 @@
 
 本專案採用 [Semantic Versioning 2.0.0](https://semver.org/) 語意化版本規範，版號格式為 `MAJOR.MINOR.PATCH`。
 
+## [1.5.0] - 2026-12-26
+### 新增 (Added)
+- 新增模組化 REST API Service 與 Swagger 互動文件 (/api/v1/docs)：支援 OAuth2 Password Flow（明確區分本機與 AD 帳號）與個人 API 金鑰雙軌驗證、個人帳號中心與管理員後台 Token 簽發/撤銷控管，以及依 Django App 動態掛載之客戶自訂欄位查詢統計、維護合約預警、軟體授權與硬體未歸還 Probe 彙總端點。
+
 ## [1.4.1] - 2026-11-26
 ### 修復 (Fixed)
 - 修正側邊欄收合漏字、客戶詳情頁借測中設備按鈕改顯示「歸還」，並修正新增/修改訂單之報價日期帶入今天與報價有效期限預設加 30 天（含自動連動與報價單列印預設文案）。

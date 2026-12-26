@@ -1050,3 +1050,192 @@ class SystemSetting(models.Model):
     def get_settings(cls):
         settings, _ = cls.objects.get_or_create(id=1)
         return settings
+
+
+class ApiToken(models.Model):
+    TOKEN_TYPE_PERSONAL = "personal"
+    TOKEN_TYPE_OAUTH_ACCESS = "oauth_access"
+    TOKEN_TYPE_OAUTH_REFRESH = "oauth_refresh"
+
+    TOKEN_TYPE_CHOICES = [
+        (TOKEN_TYPE_PERSONAL, "個人 API 金鑰"),
+        (TOKEN_TYPE_OAUTH_ACCESS, "OAuth2 Access Token"),
+        (TOKEN_TYPE_OAUTH_REFRESH, "OAuth2 Refresh Token"),
+    ]
+
+    PREFIX_MAP = {
+        TOKEN_TYPE_PERSONAL: "crm_pat_",
+        TOKEN_TYPE_OAUTH_ACCESS: "crm_oat_",
+        TOKEN_TYPE_OAUTH_REFRESH: "crm_ort_",
+    }
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="api_tokens",
+        verbose_name="所屬帳號",
+    )
+    name = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        verbose_name="金鑰名稱 / 來源說明",
+    )
+    token_type = models.CharField(
+        max_length=20,
+        choices=TOKEN_TYPE_CHOICES,
+        default=TOKEN_TYPE_PERSONAL,
+        db_index=True,
+        verbose_name="Token 類型",
+    )
+    token_prefix = models.CharField(
+        max_length=24,
+        blank=True,
+        default="",
+        verbose_name="金鑰前綴識別碼",
+    )
+    token_hash = models.CharField(
+        max_length=64,
+        unique=True,
+        verbose_name="Token SHA-256 雜湊值",
+    )
+    account_type = models.CharField(
+        max_length=20,
+        blank=True,
+        default="local",
+        verbose_name="驗證帳號來源",
+    )
+    parent_token = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="derived_tokens",
+        verbose_name="來源 Refresh Token",
+    )
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="issued_api_tokens",
+        verbose_name="建立操作人員",
+    )
+    is_active = models.BooleanField(default=True, verbose_name="是否有效")
+    expires_at = models.DateTimeField(null=True, blank=True, verbose_name="到期時間")
+    last_used_at = models.DateTimeField(null=True, blank=True, verbose_name="最後使用時間")
+    last_used_ip = models.GenericIPAddressField(null=True, blank=True, verbose_name="最後來源 IP")
+    revoked_at = models.DateTimeField(null=True, blank=True, verbose_name="撤銷時間")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="建立時間")
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        verbose_name = "API 存取金鑰"
+        verbose_name_plural = "API 存取金鑰"
+
+    def __str__(self) -> str:
+        return f"{self.user.username} - {self.get_token_type_display()} ({self.token_prefix}...)"
+
+    @staticmethod
+    def hash_raw_token(raw_token: str) -> str:
+        import hashlib
+
+        return hashlib.sha256((raw_token or "").encode("utf-8")).hexdigest()
+
+    @property
+    def is_expired(self) -> bool:
+        from django.utils import timezone
+
+        if self.expires_at is None:
+            return False
+        return self.expires_at <= timezone.now()
+
+    @property
+    def is_valid_now(self) -> bool:
+        return bool(
+            self.is_active
+            and self.revoked_at is None
+            and not self.is_expired
+            and self.user_id
+            and self.user.is_active
+        )
+
+    @property
+    def status_label(self) -> str:
+        if not self.is_active or self.revoked_at is not None:
+            return "已撤銷"
+        if not self.user.is_active:
+            return "帳號已停用"
+        if self.is_expired:
+            return "已過期"
+        return "生效中"
+
+    def revoke(self) -> None:
+        from django.utils import timezone
+
+        now = timezone.now()
+        self.is_active = False
+        self.revoked_at = now
+        self.save(update_fields=["is_active", "revoked_at"])
+        # 若為 Refresh Token，同步撤銷其衍生的 Access Token
+        ApiToken.objects.filter(parent_token=self, is_active=True).update(
+            is_active=False,
+            revoked_at=now,
+        )
+
+    @classmethod
+    def cleanup_expired_oauth_tokens(cls) -> int:
+        """自動清理已過期超過 1 天的短期 OAuth2 Token，避免資料表膨脹（保留個人 API Token 供使用者檢視）"""
+        import datetime
+        from django.utils import timezone
+
+        cutoff = timezone.now() - datetime.timedelta(days=1)
+        deleted_count, _ = cls.objects.filter(
+            token_type__in=[cls.TOKEN_TYPE_OAUTH_ACCESS, cls.TOKEN_TYPE_OAUTH_REFRESH],
+            expires_at__isnull=False,
+            expires_at__lt=cutoff,
+        ).delete()
+        return deleted_count
+
+    @classmethod
+    def issue_token(
+        cls,
+        *,
+        user,
+        token_type: str = TOKEN_TYPE_PERSONAL,
+        name: str = "",
+        expires_in_seconds: int | None = None,
+        account_type: str = "local",
+        parent_token: "ApiToken | None" = None,
+        created_by=None,
+        ip_address: str | None = None,
+    ) -> tuple["ApiToken", str]:
+        import datetime
+        import secrets
+        from django.utils import timezone
+
+        prefix = cls.PREFIX_MAP.get(token_type, "crm_tok_")
+        raw_token = f"{prefix}{secrets.token_urlsafe(32)}"
+        token_hash = cls.hash_raw_token(raw_token)
+        token_prefix = raw_token[:16]
+        now = timezone.now()
+        expires_at = (
+            now + datetime.timedelta(seconds=expires_in_seconds)
+            if expires_in_seconds is not None and expires_in_seconds > 0
+            else None
+        )
+        obj = cls.objects.create(
+            user=user,
+            name=name or dict(cls.TOKEN_TYPE_CHOICES).get(token_type, "API Token"),
+            token_type=token_type,
+            token_prefix=token_prefix,
+            token_hash=token_hash,
+            account_type=account_type,
+            parent_token=parent_token,
+            created_by=created_by or user,
+            is_active=True,
+            expires_at=expires_at,
+            last_used_ip=ip_address or None,
+        )
+        return obj, raw_token
+
